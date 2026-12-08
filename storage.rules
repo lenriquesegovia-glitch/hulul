@@ -46,6 +46,8 @@ service firebase.storage {
         && request.resource.contentType.matches('image/.*');
       allow update, delete: if false;
     }
+    // Comprobantes de gastos (gastos/{id}/) y documentos laborales (laboral/): solo el servidor
+    // los guarda y los entrega al panel según el rol; desde la app quedan cerrados.
     match /{allPaths=**} {
       allow read, write: if false;
     }
