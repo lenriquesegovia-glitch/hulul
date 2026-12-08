@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { incomeTaxAnnual, incomeTaxRetention, accrualMonths, cardPaymentInput, employeeInput, expenseInput, monthsWorked, payrollExpenses, payrollLine, payrollTotals } from './gastos-core.js';
+import { receiptInput, RECEIPT_MAX_BYTES, RECEIPT_MAX_FILES, incomeTaxAnnual, incomeTaxRetention, accrualMonths, cardPaymentInput, employeeInput, expenseInput, monthsWorked, payrollExpenses, payrollLine, payrollTotals } from './gastos-core.js';
 
 test('gasto: valida y calcula lo que se paga', () => {
   const g = expenseInput({ fecha: '2026-10-20', categoria: 'honorarios', proveedor: 'Contadora', base: 200, iva: 30, retRenta: 20, retIva: 21, estado: 'pagado' });
@@ -68,4 +68,17 @@ test('impuesto a la renta 2026 en relación de dependencia', () => {
   assert.equal(alto.mensual, 63.48);
   const tope = incomeTaxRetention({ sueldo: 2500, cargasIr: 0, gastosPersonales: 20000 }, 2500);
   assert.equal(tope.rebaja, 1035.47, 'tope: 7 canastas × 821,80 × 18 %');
+});
+
+test('comprobante del gasto: tipo, tamaño, cantidad y nombre', () => {
+  const ok = receiptInput({ fileName: 'Factura SENADI #123.pdf', contentType: 'application/pdf' }, 1000);
+  assert.deepEqual(ok, { type: 'application/pdf', ext: 'pdf', name: 'Factura SENADI 123.pdf' });
+  assert.equal(receiptInput({ fileName: 'IMG_0001.HEIC', contentType: 'image/jpeg' }, 500).name, 'IMG_0001.jpg', 'la extensión sale del tipo real');
+  assert.equal(receiptInput({ contentType: 'image/png' }, 10).name, 'comprobante.png');
+  assert.ok(receiptInput({ fileName: 'x.exe', contentType: 'application/x-msdownload' }, 10).error);
+  assert.ok(receiptInput({ fileName: 'x.heic', contentType: 'image/heic' }, 10).error, 'HEIC se convierte a JPG en el navegador antes de subir');
+  assert.ok(receiptInput({ fileName: 'x.pdf', contentType: 'application/pdf' }, 0).error);
+  assert.ok(receiptInput({ fileName: 'x.pdf', contentType: 'application/pdf' }, RECEIPT_MAX_BYTES + 1).error);
+  assert.ok(receiptInput({ fileName: 'x.pdf', contentType: 'application/pdf' }, 10, RECEIPT_MAX_FILES).error);
+  assert.ok(!receiptInput({ fileName: 'x.pdf', contentType: 'application/pdf' }, 10, RECEIPT_MAX_FILES - 1).error);
 });

@@ -88,6 +88,23 @@ export function expenseInput(d) {
   };
 }
 
+/** Comprobantes de un gasto (foto o PDF de la factura, del pago o de la liquidación de compra). */
+export const RECEIPT_TYPES = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+export const RECEIPT_MAX_BYTES = 8 * 1024 * 1024;
+export const RECEIPT_MAX_FILES = 6;
+
+/** Valida un archivo que se adjunta a un gasto. bytes = tamaño real (ya decodificado). */
+export function receiptInput(f, bytes, count = 0) {
+  const type = String(f?.contentType ?? '');
+  const ext = RECEIPT_TYPES[type];
+  if (!ext) return { error: 'Sube una foto (JPG o PNG) o un PDF.' };
+  if (!(bytes > 0)) return { error: 'El archivo está vacío.' };
+  if (bytes > RECEIPT_MAX_BYTES) return { error: 'El archivo pesa más de 8 MB.' };
+  if (count >= RECEIPT_MAX_FILES) return { error: `Cada gasto admite hasta ${RECEIPT_MAX_FILES} archivos. Quita uno para subir otro.` };
+  const base = String(f?.fileName ?? '').replace(/\.[^.]*$/, '').replace(/[^\w\- áéíóúñÁÉÍÓÚÑ]+/g, '').trim().slice(0, 70) || 'comprobante';
+  return { type, ext, name: `${base}.${ext}` };
+}
+
 /** Meses (AAAA-MM) y monto devengado de cada uno: la base repartida en partes iguales. */
 export function accrualMonths(g) {
   const n = Math.max(1, Number(g.cubreMeses) || 1);

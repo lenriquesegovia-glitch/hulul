@@ -1145,8 +1145,13 @@ export interface Expense {
   exterior: boolean; liquidacion: boolean; plataforma: string;
   /** Devengado: primer mes (AAAA-MM) y número de meses que cubre el gasto. */
   cubreDesde: string; cubreMeses: number;
+  /** Foto o PDF de la factura, del pago o de la liquidación de compra (los sube el panel, los guarda el servidor). */
+  comprobantes?: ExpenseFile[];
   creadoPor?: string;
 }
+export interface ExpenseFile { path: string; name: string; type: string; size: number; por?: string; at?: number }
+/** Gastos que deberían tener comprobante y no lo tienen (la nómina se sustenta con el rol de pagos). */
+export const needsReceipt = (g: Pick<Expense, 'origen' | 'comprobantes'>) => g.origen !== 'nomina' && !g.comprobantes?.length;
 /** Pago del estado de cuenta de la tarjeta, o reembolso a un socio que pagó gastos de la empresa. */
 export interface CardPayment { id: string; fecha: string; monto: number; tipo?: 'tarjeta' | 'reembolso'; socio?: string; tarjeta: string; referencia: string; creadoPor?: string }
 export interface PayrollLine {

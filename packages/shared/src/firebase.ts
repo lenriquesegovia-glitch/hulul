@@ -18,7 +18,7 @@ import { sortPros, toProfessional, type PublicPro } from './demo-data';
 import type { JobOutcome } from './policy';
 import type { CategoryEvidence } from './provider';
 import type { TaxRegime } from './tax';
-import type { CardPayment, Employee, Expense, LaborDocState, Payroll, PayrollLine, PayrollTotals, ProfitLine, Settlement, StatementMove } from './dashboard';
+import type { CardPayment, Employee, Expense, ExpenseFile, LaborDocState, Payroll, PayrollLine, PayrollTotals, ProfitLine, Settlement, StatementMove } from './dashboard';
 import { featuredHomeServices, validateHomeDiscovery } from './home-discovery';
 
 /** Read-only aggregate; unavailable or stale recommendations never block booking. */
@@ -998,7 +998,7 @@ export interface ExpensesData {
   params: { cfb?: number; sbu: number; aportePersonal: number; aportePatronal: number; iece: number; secap: number; fondoReserva: number };
   canEdit: boolean; viewer: { role: string; email: string };
 }
-export type ExpenseInput = Omit<Expense, 'id' | 'total' | 'aPagar' | 'pagadoEl' | 'origen' | 'creadoPor'> & { id?: string; pagadoEl?: string | null };
+export type ExpenseInput = Omit<Expense, 'id' | 'total' | 'aPagar' | 'pagadoEl' | 'origen' | 'creadoPor' | 'comprobantes'> & { id?: string; pagadoEl?: string | null };
 export type EmployeeInput = Omit<Employee, 'id' | 'bajoSbu' | 'finiquito'> & { id?: string };
 export interface PayrollAdjust { dias?: number; extras?: number; bonos?: number; anticipos?: number; otrosDescuentos?: number }
 
@@ -1007,6 +1007,17 @@ export async function adminExpenses(): Promise<ExpensesData> {
 }
 export async function adminSaveExpense(input: ExpenseInput): Promise<string> {
   return (await callable<ExpenseInput, { ok: boolean; id: string }>('guardarGasto')(input)).data.id;
+}
+export interface FileUpload { fileName: string; contentType: string; content: string }
+/** Adjunta la foto o el PDF del comprobante a un gasto ya guardado. */
+export async function adminUploadExpenseFile(id: string, archivo: FileUpload): Promise<ExpenseFile> {
+  return (await callable<{ id: string; archivo: FileUpload }, { ok: boolean; comprobante: ExpenseFile }>('subirComprobanteGasto', 120_000)({ id, archivo })).data.comprobante;
+}
+export async function adminExpenseFile(id: string, path: string): Promise<FileUpload> {
+  return (await callable<{ id: string; path: string }, FileUpload>('verComprobanteGasto', 120_000)({ id, path })).data;
+}
+export async function adminRemoveExpenseFile(id: string, path: string): Promise<void> {
+  await callable<{ id: string; path: string }, { ok: boolean }>('quitarComprobanteGasto')({ id, path });
 }
 export async function adminPayExpenses(ids: string[], fecha?: string): Promise<number> {
   return (await callable<{ ids: string[]; fecha?: string }, { ok: boolean; count: number }>('pagarGasto')({ ids, fecha })).data.count;

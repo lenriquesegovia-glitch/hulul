@@ -2,11 +2,12 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  BILLING_LABEL, canDo, cardStatus, ecDate, EXPENSE_CATEGORIES, expenseSlices, ISD_EXEMPT_2026, ISD_RATE, monthEnd, platformCosts, PLATFORMS, EXPENSE_GROUPS, EXPENSE_PAY_LABEL, expenseGroupOf, expenseJournal, expenseSummary, incomeStatement, MANUAL_EXPENSE_CATEGORIES, percent, r2, resultSeries,
+  BILLING_LABEL, canDo, cardStatus, ecDate, EXPENSE_CATEGORIES, expenseSlices, ISD_EXEMPT_2026, ISD_RATE, monthEnd, platformCosts, PLATFORMS, EXPENSE_GROUPS, EXPENSE_PAY_LABEL, expenseGroupOf, expenseJournal, expenseSummary, incomeStatement, MANUAL_EXPENSE_CATEGORIES, needsReceipt, percent, r2, resultSeries,
   type Employee, type Expense, type ExpenseGroup, type Granularity, type Payroll, type PayrollLine,
 } from '@hulul/shared/dashboard';
 import type { EmployeeInput, ExpenseInput, ExpensesData, PayrollAdjust } from '@hulul/shared/firebase';
 import { MUESTRA, useAdmin } from '../AdminShell';
+import { MAX_FILES, ReceiptPicker, Receipts, uploadReceipts } from './Comprobantes';
 import { cardDefaults, ImportStatement } from './ImportStatement';
 import { EmployeesTab, LaborDocsTab, ProfitTab } from './Laboral';
 import { NumInput } from './NumInput';
@@ -35,6 +36,7 @@ export function GastosPanel() {
   const [group, setGroup] = useState<ExpenseGroup | 'todos'>('todos');
   const [cat, setCat] = useState('');
   const [q, setQ] = useState('');
+  const [sinComp, setSinComp] = useState(false);
   const [gran, setGran] = useState<Granularity>('mes');
   const [open, setOpen] = useState<Expense | 'nuevo' | null>(null);
   const [preset, setPreset] = useState<Partial<ExpenseInput> | null>(null);
@@ -74,7 +76,9 @@ export function GastosPanel() {
     .filter((g) => group === 'todos' || expenseGroupOf(g) === group)
     .filter((g) => !cat || g.categoria === cat)
     .filter((g) => !q || `${g.proveedor} ${g.descripcion} ${g.factura} ${g.identificacion}`.toLowerCase().includes(q.toLowerCase()))
-    .sort((a, z) => z.fecha.localeCompare(a.fecha)), [gastos, range, group, cat, q]);
+    .filter((g) => !sinComp || needsReceipt(g))
+    .sort((a, z) => z.fecha.localeCompare(a.fecha)), [gastos, range, group, cat, q, sinComp]);
+  const missingReceipts = useMemo(() => gastos.filter((g) => g.fecha >= range.from && g.fecha <= range.to && needsReceipt(g)).length, [gastos, range]);
 
   const showList = (title: string, ids: string[]) => setList({ title, ids });
   const goGroup = (g: ExpenseGroup | 'todos') => { setGroup(g); setCat(''); setTab('gastos'); };
@@ -98,8 +102,8 @@ export function GastosPanel() {
           { concepto: 'UTILIDAD (PÉRDIDA) DEL PERIODO', valor: is.utilidad },
         ] },
       { name: 'Gastos', title: [...HEAD, per, 'Gasto = base sin IVA. El IVA pagado va a crédito tributario (1010501).'],
-        columns: [{ key: 'fecha', header: 'Fecha', width: 12 }, { key: 'grupo', header: 'Grupo', width: 16 }, { key: 'categoria', header: 'Categoría', width: 30 }, { key: 'cuenta', header: 'Cuenta Supercias', text: true }, { key: 'proveedor', header: 'Proveedor / beneficiario', width: 30 }, { key: 'identificacion', header: 'RUC / cédula', text: true, width: 16 }, { key: 'factura', header: 'Nº comprobante', text: true, width: 20 }, { key: 'descripcion', header: 'Detalle', width: 30 }, { key: 'base', header: 'Base', money: true }, { key: 'iva', header: 'IVA', money: true }, { key: 'isd', header: 'ISD', money: true }, { key: 'total', header: 'Total', money: true }, { key: 'retRenta', header: 'Ret. renta', money: true }, { key: 'retIva', header: 'Ret. IVA', money: true }, { key: 'aPagar', header: 'A pagar', money: true }, { key: 'forma', header: 'Forma de pago' }, { key: 'devengado', header: 'Se devenga (desde, meses)', width: 22 }, { key: 'exterior', header: 'Exterior' }, { key: 'liquidacion', header: 'Liquidación de compra' }, { key: 'estado', header: 'Estado' }, { key: 'vence', header: 'Vence' }, { key: 'pagadoEl', header: 'Pagado el' }],
-        rows: inRange.map((g): Row => ({ ...g, recurrente: g.recurrente ? 'Sí' : '', exterior: g.exterior ? 'Sí' : '', liquidacion: g.liquidacion ? 'Sí' : g.exterior ? 'Falta' : '', devengado: g.cubreMeses > 1 ? `${g.cubreDesde} (${g.cubreMeses} meses)` : g.cubreDesde, grupo: EXPENSE_GROUPS.find((x) => x.key === expenseGroupOf(g))?.label, categoria: EXPENSE_CATEGORIES[g.categoria]?.label ?? g.categoria, cuenta: EXPENSE_CATEGORIES[g.categoria]?.code, forma: EXPENSE_PAY_LABEL[g.formaPago] ?? g.formaPago, estado: g.estado === 'pagado' ? 'Pagado' : 'Por pagar', vence: g.vence ?? '', pagadoEl: g.pagadoEl ?? '' })),
+        columns: [{ key: 'fecha', header: 'Fecha', width: 12 }, { key: 'grupo', header: 'Grupo', width: 16 }, { key: 'categoria', header: 'Categoría', width: 30 }, { key: 'cuenta', header: 'Cuenta Supercias', text: true }, { key: 'proveedor', header: 'Proveedor / beneficiario', width: 30 }, { key: 'identificacion', header: 'RUC / cédula', text: true, width: 16 }, { key: 'factura', header: 'Nº comprobante', text: true, width: 20 }, { key: 'descripcion', header: 'Detalle', width: 30 }, { key: 'base', header: 'Base', money: true }, { key: 'iva', header: 'IVA', money: true }, { key: 'isd', header: 'ISD', money: true }, { key: 'total', header: 'Total', money: true }, { key: 'retRenta', header: 'Ret. renta', money: true }, { key: 'retIva', header: 'Ret. IVA', money: true }, { key: 'aPagar', header: 'A pagar', money: true }, { key: 'forma', header: 'Forma de pago' }, { key: 'devengado', header: 'Se devenga (desde, meses)', width: 22 }, { key: 'exterior', header: 'Exterior' }, { key: 'liquidacion', header: 'Liquidación de compra' }, { key: 'estado', header: 'Estado' }, { key: 'vence', header: 'Vence' }, { key: 'pagadoEl', header: 'Pagado el' }, { key: 'comprobante', header: 'Comprobante adjunto' }],
+        rows: inRange.map((g): Row => ({ ...g, recurrente: g.recurrente ? 'Sí' : '', exterior: g.exterior ? 'Sí' : '', liquidacion: g.liquidacion ? 'Sí' : g.exterior ? 'Falta' : '', devengado: g.cubreMeses > 1 ? `${g.cubreDesde} (${g.cubreMeses} meses)` : g.cubreDesde, grupo: EXPENSE_GROUPS.find((x) => x.key === expenseGroupOf(g))?.label, categoria: EXPENSE_CATEGORIES[g.categoria]?.label ?? g.categoria, cuenta: EXPENSE_CATEGORIES[g.categoria]?.code, forma: EXPENSE_PAY_LABEL[g.formaPago] ?? g.formaPago, estado: g.estado === 'pagado' ? 'Pagado' : 'Por pagar', vence: g.vence ?? '', pagadoEl: g.pagadoEl ?? '', comprobantes: undefined, comprobante: g.comprobantes?.length ? `Sí (${g.comprobantes.length})` : g.origen === 'nomina' ? 'Rol de pagos' : 'Falta' })),
         totals: ['base', 'iva', 'isd', 'total', 'retRenta', 'retIva', 'aPagar'] },
       { name: 'Diario gastos y nómina', title: [...HEAD, per, 'Partida doble con el plan de cuentas de la Superintendencia de Compañías (propuesta para validar).'],
         columns: [{ key: 'date', header: 'Fecha', width: 12 }, { key: 'entry', header: 'Asiento', width: 22 }, { key: 'code', header: 'Código', text: true }, { key: 'accountName', header: 'Cuenta', width: 46 }, { key: 'party', header: 'Tercero', width: 28 }, { key: 'detail', header: 'Detalle', width: 40 }, { key: 'debit', header: 'Debe', money: true }, { key: 'credit', header: 'Haber', money: true }],
@@ -223,6 +227,7 @@ export function GastosPanel() {
                 <button type="button" className="adm-chip" aria-pressed={group === 'todos' && !cat} onClick={() => goGroup('todos')}>Todos</button>
                 {EXPENSE_GROUPS.map((g) => <button key={g.key} type="button" className="adm-chip" aria-pressed={group === g.key} onClick={() => goGroup(g.key)}>{g.label}</button>)}
                 {cat && <Badge tone="t-info">{EXPENSE_CATEGORIES[cat]?.label} <button type="button" className="adm-x" style={{ fontSize: 14 }} aria-label="Quitar filtro" onClick={() => setCat('')}>×</button></Badge>}
+                <button type="button" className="adm-chip" aria-pressed={sinComp} onClick={() => setSinComp((v) => !v)} title="Gastos del periodo sin la foto o el PDF de la factura (no cuenta la nómina)">Sin comprobante ({missingReceipts})</button>
                 <input className="adm-input" placeholder="Buscar proveedor, detalle o factura" value={q} onChange={(e) => setQ(e.target.value)} style={{ minWidth: 220 }} />
                 {canEdit && <button type="button" className="adm-btn" disabled={!!busy} onClick={copyRecurring} title="Copia los gastos marcados como fijos del mes anterior">{busy === 'rec' ? 'Copiando…' : `Copiar gastos fijos a ${monthLabel(thisMonth).split(' ')[0]}`}</button>}
               </div>
@@ -241,7 +246,7 @@ export function GastosPanel() {
       )}
 
       {open && (
-        <ExpenseDrawer g={open === 'nuevo' ? null : open} preset={preset} canEdit={canEdit} today={today} onClose={() => setOpen(null)} onSaved={async () => { setOpen(null); await load(); }} />
+        <ExpenseDrawer g={open === 'nuevo' ? null : open} preset={preset} canEdit={canEdit} today={today} onClose={() => setOpen(null)} onSaved={async (notice) => { setOpen(null); if (notice) setMsg(notice); await load(); }} onChanged={load} />
       )}
       {importing && <ImportStatement existing={gastos} onClose={() => setImporting(false)} onSaved={async (n) => { setImporting(false); setMsg(`Se crearon ${n} gastos desde el estado de cuenta.`); await load(); }} />}
       {list && (
@@ -274,7 +279,7 @@ function ExpenseTable({ rows, today, onOpen, compact }: { rows: Expense[]; today
           {rows.map((g) => (
             <tr key={g.id} className="click" onClick={() => onOpen(g)}>
               <td style={{ whiteSpace: 'nowrap' }}>{fmtDay(g.fecha)}</td>
-              <td><b>{g.proveedor}</b>{g.recurrente && <> <Badge tone="t-mute">fijo</Badge></>}{g.origen === 'nomina' && <> <Badge tone="t-info">nómina</Badge></>}<div className="muted" style={{ fontSize: 12.5 }}>{g.descripcion || g.factura || EXPENSE_PAY_LABEL[g.formaPago]}</div></td>
+              <td><b>{g.proveedor}</b>{!!g.comprobantes?.length && <span title={`${g.comprobantes.length} comprobante${g.comprobantes.length > 1 ? 's' : ''}`} aria-label="Con comprobante" style={{ marginLeft: 4 }}>📎</span>}{g.recurrente && <> <Badge tone="t-mute">fijo</Badge></>}{g.origen === 'nomina' && <> <Badge tone="t-info">nómina</Badge></>}<div className="muted" style={{ fontSize: 12.5 }}>{g.descripcion || g.factura || EXPENSE_PAY_LABEL[g.formaPago]}</div></td>
               {!compact && <td style={{ fontSize: 13 }}>{EXPENSE_CATEGORIES[g.categoria]?.label ?? g.categoria}<div className="muted" style={{ fontSize: 12 }}>{EXPENSE_CATEGORIES[g.categoria]?.code}</div></td>}
               <td className="num">{money(g.base)}</td>
               {!compact && <td className="num">{money(g.iva)}</td>}
@@ -365,12 +370,14 @@ export function platformPreset(key: string, today: string): Partial<ExpenseInput
 }
 const addMonth = (m: string, n: number) => { const [y, mo] = m.split('-').map(Number); return new Date(Date.UTC(y, mo - 1 + n, 1)).toISOString().slice(0, 7); };
 
-function ExpenseDrawer({ g, preset, canEdit, today, onClose, onSaved }: { g: Expense | null; preset?: Partial<ExpenseInput> | null; canEdit: boolean; today: string; onClose: () => void; onSaved: () => Promise<void> }) {
+function ExpenseDrawer({ g, preset, canEdit, today, onClose, onSaved, onChanged }: { g: Expense | null; preset?: Partial<ExpenseInput> | null; canEdit: boolean; today: string; onClose: () => void; onSaved: (notice?: string) => Promise<void>; onChanged: () => void }) {
   const nomina = g?.origen === 'nomina';
   const [edit, setEdit] = useState(!g);
   const [f, setF] = useState<ExpenseInput>(() => (g ? { ...emptyExpense(today), ...g } : { ...emptyExpense(today), ...preset }));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [files, setFiles] = useState<File[]>([]);
+  const [step, setStep] = useState('');
   const set = <K extends keyof ExpenseInput>(k: K, v: ExpenseInput[K]) => setF((x) => ({ ...x, [k]: v }));
   const total = r2(Number(f.base) + Number(f.iva) + Number(f.isd));
   const aPagar = r2(total - Number(f.retRenta) - Number(f.retIva));
@@ -381,7 +388,22 @@ function ExpenseDrawer({ g, preset, canEdit, today, onClose, onSaved }: { g: Exp
     setBusy(true); setErr('');
     try { if (MUESTRA) throw new Error('En la muestra no se guardan cambios.'); await fn(); await onSaved(); } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   };
-  const save = () => run(async () => (await fb()).adminSaveExpense({ ...f, ...(g ? { id: g.id } : {}) }));
+  // Primero se guarda el gasto; después se suben los archivos. Si un archivo falla, el gasto ya quedó
+  // guardado: se cierra el formulario (para no duplicarlo) y se avisa qué subir de nuevo desde la ficha.
+  const save = async () => {
+    setBusy(true); setErr('');
+    try {
+      if (MUESTRA) throw new Error('En la muestra no se guardan cambios.');
+      const { comprobantes: _c, ...input } = f as ExpenseInput & { comprobantes?: unknown };
+      const id = await (await fb()).adminSaveExpense({ ...input, ...(g ? { id: g.id } : {}) });
+      let notice: string | undefined;
+      if (files.length) {
+        const { failed } = await uploadReceipts(id, files, (i) => setStep(files.length > 1 ? `Subiendo comprobante ${i + 1} de ${files.length}…` : 'Subiendo comprobante…'));
+        if (failed.length) notice = `El gasto de ${f.proveedor} se guardó, pero no se pudo subir: ${failed.join(' · ')}. Ábrelo y vuelve a subirlo.`;
+      }
+      await onSaved(notice);
+    } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); setStep(''); }
+  };
   const pay = () => run(async () => g && (await fb()).adminPayExpenses([g.id]));
   const del = () => { if (g && window.confirm(`¿Borrar el gasto de ${g.proveedor} por ${money(g.total)}?`)) run(async () => (await fb()).adminDeleteExpense(g.id)); };
 
@@ -413,6 +435,7 @@ function ExpenseDrawer({ g, preset, canEdit, today, onClose, onSaved }: { g: Exp
             {g.creadoPor && <><dt>Registrado por</dt><dd style={{ fontWeight: 400 }}>{g.creadoPor}</dd></>}
           </dl>
           {g.descripcion && <p style={{ margin: 0, fontSize: 14 }}>{g.descripcion}</p>}
+          <Receipts g={g} canEdit={canEdit} onChanged={onChanged} />
           {err && <div className="adm-err" role="alert">{err}</div>}
           {canEdit && !nomina && (
             <div className="adm-bar">
@@ -513,9 +536,10 @@ function ExpenseDrawer({ g, preset, canEdit, today, onClose, onSaved }: { g: Exp
           </span>
         </fieldset>
         <label className="adm-toggle"><input type="checkbox" checked={f.recurrente} onChange={(e) => set('recurrente', e.target.checked)} /> Gasto fijo mensual: se puede copiar al mes siguiente con un clic</label>
+        <ReceiptPicker files={files} onChange={setFiles} room={MAX_FILES - (g?.comprobantes?.length ?? 0)} />
         {err && <div className="adm-err" role="alert">{err}</div>}
         <div className="adm-bar">
-          <button type="submit" className="adm-btn solid" disabled={busy}>{busy ? 'Guardando…' : 'Guardar gasto'}</button>
+          <button type="submit" className="adm-btn solid" disabled={busy}>{busy ? step || 'Guardando…' : 'Guardar gasto'}</button>
           <button type="button" className="adm-btn" onClick={() => (g ? setEdit(false) : onClose())}>Cancelar</button>
         </div>
       </form>

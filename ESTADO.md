@@ -1,5 +1,15 @@
 # HULUL — Estado y registro de entregas
 
+## En PR — Comprobante (foto o PDF) en cada gasto, 8 de diciembre de 2026 (Claude)
+
+- Pedido de Luis: al registrar un gasto, subir la foto o el PDF de la factura.
+- Gastos y nómina: al crear o editar un gasto, «Tomar foto o elegir archivo» (hasta 6 por gasto: factura, pago, liquidación de compra). En la ficha del gasto: ver, subir otro y quitar. Las fotos se reducen en el navegador (máx. 2000 px, JPG); PDF hasta 8 MB.
+- Lista: 📎 en los gastos con comprobante y filtro «Sin comprobante (n)» del periodo (no cuenta la nómina). Excel de la contadora: columna «Comprobante adjunto».
+- Servidor: `subirComprobanteGasto` y `quitarComprobanteGasto` (permiso pagos), `verComprobanteGasto` (permiso contabilidad, así que la UAFE solo ve). Archivos en Storage `gastos/{id}/`, solo por el servidor; se registran en `gastos/{id}.comprobantes` y en la bitácora del panel. Al borrar un gasto se borran sus archivos; al copiar gastos fijos al mes siguiente no se copian.
+- Si el gasto se guarda pero un archivo falla, el formulario se cierra (para no duplicar el gasto) y avisa qué subir de nuevo.
+- Pruebas: `receiptInput` en gastos-core.test.js (79 de funciones en verde), TypeScript y build web.
+- Publicar: Actions › Publicar HULUL con **Firebase** marcado (funciones nuevas). Android no cambia.
+
 ## En PR — Acceso al panel con Outlook, 25 de noviembre de 2026 (Claude)
 
 - Problema: quien entraba con «Continuar con Outlook» quedaba «Sin acceso al panel» aunque tuviera rol, porque Firebase marca `email_verified = false` en todas las cuentas de Microsoft.

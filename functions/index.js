@@ -33,7 +33,7 @@ import { MAX_FILE_BYTES, PRO_UID, REVIEW_LIST_STATUSES, maskBank, providerFiles,
 import { can, dashForRole, emailVerified, normEmail, roleFor, roleInput } from './roles-core.js';
 import { clientStatementPdf, statementData, statementPdf } from './statement-pdf.js';
 import { bankFile, BANK_FORMATS, DEFAULT_BANK_FORMAT, paymentLines } from './bank-files.js';
-import { cardPaymentInput, employeeInput, expenseInput, PAYROLL_PARAMS_2026, payrollExpenses, payrollLine, payrollTotals } from './gastos-core.js';
+import { cardPaymentInput, employeeInput, expenseInput, PAYROLL_PARAMS_2026, receiptInput, payrollExpenses, payrollLine, payrollTotals } from './gastos-core.js';
 import { parseStatement, readStatement } from './estado-tarjeta.js';
 import { acceptanceInput, acceptancePdf, caseInput, clientInfo, fingerprint, LEGAL_DOCS } from './legal-core.js';
 import { buildClaimPrompt, callClaude, IA_MODEL, parseAnalysis } from './ia-reclamos.js';
@@ -2754,7 +2754,58 @@ export const borrarGasto = onCall({ region: REGION }, async (req) => {
   if (!snap.exists) return { ok: true };
   if (snap.data().origen === 'nomina') throw new HttpsError('failed-precondition', 'Los gastos de nómina se quitan reabriendo el rol de pagos.');
   await snap.ref.delete();
+  if (snap.data().comprobantes?.length) await getStorage().bucket().deleteFiles({ prefix: `gastos/${id}/` }).catch((e) => logger.warn('comprobantes del gasto borrado', { id, e: String(e) }));
   await logAdmin(admin, 'gasto_borrado', { gastoId: id, proveedor: snap.data().proveedor, total: snap.data().total });
+  return { ok: true };
+});
+
+/* ---------- Comprobantes del gasto: foto o PDF de la factura (Storage gastos/{id}/, solo por el servidor) ---------- */
+
+/** Adjunta un comprobante a un gasto (permiso pagos). */
+export const subirComprobanteGasto = onCall({ region: REGION, memory: '512MiB' }, async (req) => {
+  const admin = await requireAdmin(req, 'pagos');
+  const id = String(req.data?.id ?? '');
+  if (!GASTO_ID.test(id)) throw new HttpsError('invalid-argument', 'Gasto no válido.');
+  const f = req.data?.archivo;
+  const buf = Buffer.from(String(f?.content ?? ''), 'base64');
+  const ref = db().doc(`gastos/${id}`);
+  const snap = await ref.get();
+  if (!snap.exists) throw new HttpsError('not-found', 'Ese gasto ya no existe.');
+  const list = snap.data().comprobantes ?? [];
+  const r = receiptInput(f, buf.length, list.length);
+  if (r.error) throw new HttpsError('invalid-argument', r.error);
+  const path = `gastos/${id}/${Date.now()}-${randomInt(1e6)}.${r.ext}`;
+  await getStorage().bucket().file(path).save(buf, { contentType: r.type, resumable: false });
+  const item = { path, name: r.name, type: r.type, size: buf.length, por: admin.email, at: Date.now() };
+  await ref.update({ comprobantes: FieldValue.arrayUnion(item), updatedAt: FieldValue.serverTimestamp(), actualizadoPor: admin.email });
+  await logAdmin(admin, 'gasto_comprobante', { gastoId: id, nombre: r.name, bytes: buf.length });
+  return { ok: true, comprobante: item };
+});
+
+/** Descarga un comprobante (lo ven todos los que ven gastos, incluida la UAFE). */
+export const verComprobanteGasto = onCall({ region: REGION, memory: '512MiB' }, async (req) => {
+  const admin = await requireAdmin(req, 'contabilidad');
+  const id = String(req.data?.id ?? ''); const path = String(req.data?.path ?? '');
+  if (!GASTO_ID.test(id)) throw new HttpsError('invalid-argument', 'Gasto no válido.');
+  const c = ((await db().doc(`gastos/${id}`).get()).data()?.comprobantes ?? []).find((x) => x.path === path);
+  if (!c) throw new HttpsError('not-found', 'Ese comprobante ya no está.');
+  const [buf] = await getStorage().bucket().file(c.path).download();
+  await logAdmin(admin, 'gasto_comprobante_visto', { gastoId: id, nombre: c.name });
+  return { fileName: c.name, contentType: c.type, content: buf.toString('base64') };
+});
+
+/** Quita un comprobante subido por error (permiso pagos). */
+export const quitarComprobanteGasto = onCall({ region: REGION }, async (req) => {
+  const admin = await requireAdmin(req, 'pagos');
+  const id = String(req.data?.id ?? ''); const path = String(req.data?.path ?? '');
+  if (!GASTO_ID.test(id)) throw new HttpsError('invalid-argument', 'Gasto no válido.');
+  const ref = db().doc(`gastos/${id}`);
+  const list = (await ref.get()).data()?.comprobantes ?? [];
+  const c = list.find((x) => x.path === path);
+  if (!c) return { ok: true };
+  await ref.update({ comprobantes: list.filter((x) => x.path !== path), updatedAt: FieldValue.serverTimestamp(), actualizadoPor: admin.email });
+  await getStorage().bucket().file(c.path).delete().catch(() => {});
+  await logAdmin(admin, 'gasto_comprobante_quitado', { gastoId: id, nombre: c.name });
   return { ok: true };
 });
 
@@ -2774,7 +2825,7 @@ export const copiarRecurrentes = onCall({ region: REGION }, async (req) => {
     const x = d.data();
     const fecha = `${mes}-${String(Math.min(28, Number(String(x.fecha).slice(8, 10)) || 1)).padStart(2, '0')}`;
     const card = x.formaPago === 'tarjeta';
-    batch.set(db().collection('gastos').doc(), { ...x, fecha, cubreDesde: mes, vence: card ? null : fecha, estado: card ? 'pagado' : 'por_pagar', pagadoEl: card ? fecha : null, factura: '', liquidacion: false, copiaDe: d.id, creadoPor: admin.email, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
+    batch.set(db().collection('gastos').doc(), { ...x, fecha, cubreDesde: mes, vence: card ? null : fecha, estado: card ? 'pagado' : 'por_pagar', pagadoEl: card ? fecha : null, factura: '', liquidacion: false, comprobantes: [], copiaDe: d.id, creadoPor: admin.email, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
     n++;
   }
   if (n) await batch.commit();
